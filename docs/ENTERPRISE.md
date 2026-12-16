@@ -83,10 +83,14 @@ mildly sensitive personal data under your retention policy.
 
 ## Windows privacy setting
 
-Detection relies on Windows maintaining the microphone consent store, which it
-only does while Settings > Privacy & security > Microphone > "Microphone
-access" is on. Group Policy `LetAppsAccessMicrophone` set to "force deny" will
-also stop detection.
+Microphone detection uses two signals and is busy if either fires: active
+Core Audio capture sessions, and the microphone consent store. The consent
+store is only maintained while Settings > Privacy & security > Microphone >
+"Microphone access" is on (Group Policy `LetAppsAccessMicrophone` set to "force
+deny" also stops it), and recent Windows 11 builds no longer keep it current for
+Teams and browser calls. The Core Audio check does not depend on that setting.
+If the Core Audio query fails, Busyflag logs one warning and carries on with
+the consent store alone. Camera detection still uses the consent store only.
 
 ## Before a wide rollout
 
