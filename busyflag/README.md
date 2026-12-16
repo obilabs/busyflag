@@ -37,7 +37,7 @@ and the icon are readable without colour vision.
 | OS | Microphone | Camera |
 |---|---|---|
 | macOS | CoreAudio `kAudioDevicePropertyDeviceIsRunningSomewhere` on every input device (plus optional per-process attribution on macOS 14+) | CoreMediaIO `kCMIODevicePropertyDeviceIsRunningSomewhere` |
-| Windows | `HKCU\...\CapabilityAccessManager\ConsentStore\microphone`, any app with `LastUsedTimeStop == 0` | same store, `webcam` |
+| Windows | Core Audio: any active audio session on an active capture endpoint; also `HKCU\...\CapabilityAccessManager\ConsentStore\microphone`, any app with `LastUsedTimeStop == 0` (busy if either says so) | consent store, `webcam` |
 | Linux | PipeWire/PulseAudio capture streams via `pactl` (monitor and corked streams excluded); ALSA `/proc/asound` fallback | any process holding `/dev/video*` open |
 
 Screen lock: macOS `CGSessionCopyCurrentDictionary` (`CGSSessionScreenIsLocked`),
@@ -53,7 +53,13 @@ working with a Sony WH-CH710N on macOS 26.5; if a headset stays green for you,
 enable "trust per-app audio state" in Settings, which uses the per-process
 signal instead.
 On Windows the consent store is only maintained while Settings > Privacy >
-Microphone access is on.
+Microphone access is on, and recent Windows 11 builds no longer keep it current
+for some apps (Teams, browser calls), which is why the microphone is also read
+from Core Audio sessions. Busyflag's own process and the system-sounds session
+are never counted. An app that keeps the microphone open all the time (a voice
+assistant listening for a wake word, for example) will hold the light on busy,
+just as it did with the consent store; add it to "ignore apps" (display name or
+exe file name) or its input device to "ignore devices".
 
 ## Building
 

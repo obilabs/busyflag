@@ -3,7 +3,13 @@
 //! `LastUsedTimeStop` of 0 means "in use right now". Packaged (Store) apps are
 //! direct subkeys; classic Win32 apps live under `NonPackaged` with the exe
 //! path encoded using `#` instead of `\`.
+//!
+//! Newer Windows 11 builds no longer keep that store current for every app
+//! (Teams and browser calls were missed), so the microphone is also checked
+//! through Core Audio capture sessions (`win_audio.rs`). The camera still uses
+//! the store only.
 
+use super::win_audio::{self, CaptureSessions, CoreAudio};
 use super::{dedup, Detector};
 use crate::config::Config;
 use winreg::enums::HKEY_CURRENT_USER;
@@ -93,6 +99,16 @@ fn version_description(path: &str) -> Option<String> {
     }
 }
 
+/// Full exe path -> something a person recognises.
+fn exe_name(path: &str) -> String {
+    let file = path.rsplit('\\').next().unwrap_or(path);
+    let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
+    known_name(stem)
+        .map(str::to_string)
+        .or_else(|| version_description(path))
+        .unwrap_or_else(|| stem.to_string())
+}
+
 /// Registry key name -> something a person recognises.
 fn friendly(key: &str, cache: &mut HashMap<String, String>) -> String {
     if let Some(n) = cache.get(key) {
@@ -100,13 +116,7 @@ fn friendly(key: &str, cache: &mut HashMap<String, String>) -> String {
     }
     let name = if key.contains('#') {
         // NonPackaged: C:#Program Files#Zoom#bin#Zoom.exe
-        let path = key.replace('#', "\\");
-        let file = key.rsplit('#').next().unwrap_or(key);
-        let stem = file.strip_suffix(".exe").or_else(|| file.strip_suffix(".EXE")).unwrap_or(file);
-        known_name(stem)
-            .map(str::to_string)
-            .or_else(|| version_description(&path))
-            .unwrap_or_else(|| stem.to_string())
+        exe_name(&key.replace('#', "\\"))
     } else {
         // Packaged: Microsoft.WindowsCamera_8wekyb3d8bbwe
         let pkg = key.split('_').next().unwrap_or(key);
@@ -145,17 +155,67 @@ fn active_in(kind: &str, cfg: &Config, cache: &mut HashMap<String, String>) -> V
 
 pub struct WinDetector {
     names: HashMap<String, String>,
+    sessions: Box<dyn CaptureSessions>,
+    /// Last Core Audio error, so a persistent failure is logged once, not every poll.
+    session_error: Option<String>,
+    /// Capture device count last logged, so it is logged on change only.
+    devices: Option<usize>,
+    /// Mic users last logged, with the signal that saw each.
+    last_users: String,
 }
 
 impl WinDetector {
     pub fn new() -> Self {
-        Self { names: HashMap::new() }
+        Self {
+            names: HashMap::new(),
+            sessions: Box::new(CoreAudio),
+            session_error: None,
+            devices: None,
+            last_users: "none".into(),
+        }
     }
 }
 
 impl Detector for WinDetector {
+    /// Busy if either the consent store or an active capture session says so.
+    /// If Core Audio fails, fall back to the consent store alone.
     fn mic_active(&mut self, cfg: &Config) -> Vec<String> {
-        active_in("microphone", cfg, &mut self.names)
+        let registry = active_in("microphone", cfg, &mut self.names);
+        let sessions = match self.sessions.active() {
+            Ok(snap) => {
+                if self.session_error.take().is_some() {
+                    log::info!("audio session check working again");
+                }
+                if self.devices != Some(snap.devices) {
+                    log::info!(
+                        "audio session check: {} active capture device(s)",
+                        snap.devices
+                    );
+                    self.devices = Some(snap.devices);
+                }
+                snap.sessions
+            }
+            Err(e) => {
+                if self.session_error.as_deref() != Some(e.as_str()) {
+                    log::warn!("audio session check failed, using the registry only: {e}");
+                    self.session_error = Some(e);
+                }
+                vec![]
+            }
+        };
+        let names = &mut self.names;
+        let users = win_audio::mic_users(registry, &sessions, std::process::id(), cfg, |exe| {
+            names
+                .entry(exe.to_string())
+                .or_insert_with(|| exe_name(exe))
+                .clone()
+        });
+        let described = win_audio::describe(&users);
+        if described != self.last_users {
+            log::info!("mic in use: {described}");
+            self.last_users = described;
+        }
+        users.into_iter().map(|(name, _)| name).collect()
     }
 
     fn camera_active(&mut self, cfg: &Config) -> Vec<String> {
@@ -164,5 +224,28 @@ impl Detector for WinDetector {
 
     fn screen_locked(&mut self) -> bool {
         session_locked()
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Runs the full Windows mic check (registry + audio sessions) a few times
+    /// against this machine. Not part of the normal run:
+    /// `cargo test live_mic_check -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_mic_check() {
+        let _ = env_logger::builder()
+            .is_test(true)
+            .filter_level(log::LevelFilter::Info)
+            .try_init();
+        let mut det = WinDetector::new();
+        let cfg = Config::default();
+        for _ in 0..3 {
+            println!("mic users: {:?}", det.mic_active(&cfg));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
     }
 }

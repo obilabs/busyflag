@@ -23,6 +23,7 @@ work is signing, packaging and bug fixes only. 0.5.0 is the shipped pre-release.
 - [ ] "About Busyflag" tray item with version and Obilabs link
 - [ ] Test a USB microphone and an aggregate device on macOS
 - [ ] Windows: verify product names (Opera, Microsoft Edge) and local-time log in the new build
+- [ ] Windows: verify mic detection through Core Audio sessions with a real mic (Teams and a browser call; #11)
 - [ ] Multi-user machine: two accounts logged in, one flag
 
 ## Could

@@ -73,6 +73,13 @@ jobs:
             echo "APPLE_TEAM_ID=${{ secrets.APPLE_TEAM_ID }}"
           } >> "$GITHUB_ENV"
 
+      # Unit tests for the Windows mic detection merge/exclusion rules.
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        working-directory: busyflag/src-tauri
+        shell: bash
+        run: cargo test --lib
+
       - name: Build
         working-directory: busyflag
         shell: bash
